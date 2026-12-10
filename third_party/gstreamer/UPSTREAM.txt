@@ -1,0 +1,9 @@
+﻿upstream:  https://gitlab.freedesktop.org/gstreamer/gstreamer (tag 1.28.9)
+commit:    3ced45da096032bdac8e0922faa492a079c3180e
+binaries:  official gstreamer-1.0-msvc-x86_64-1.28.9.exe (https://gstreamer.freedesktop.org/data/pkg/windows/1.28.9/msvc/)
+plugins:   coreelements, app, typefindfunctions, playback, pbtypes, autodetect, codectimestamper, videoconvertscale, videorate, deinterlace, audioconvert, audioresample, volume, videotestsrc, audiotestsrc, srt, rtmp2, flv, rtsp, rtp, rtpmanager, rtpmanagerbad, sdpelem, udp, tcp, mpegtsdemux, isomp4, adaptivedemux2, hls, soup, videoparsersbad, audioparsers, opusparse, webrtc, webrtchttp, rswebrtc, rsrtp, dtls, srtp, nice, d3d11, d3d12, nvcodec, qsv, amfcodec, mediafoundation, libav, x264, openh264, opus
+synced:    2026-12-09
+
+src/ holds the source of the GStreamer modules whose plugins OpenPlayer ships (LGPL; see
+scripts/sync-gstreamer.ps1). include/, lib/ and runtime/ are produced by
+scripts/fetch-gstreamer.ps1 and are not committed.
