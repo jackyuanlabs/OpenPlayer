@@ -1,0 +1,5 @@
+﻿upstream: D:\Code\ffmpeg
+release:  9.1.git
+commit:   2fd6d21f76b4419e4c2ae16d9f5b8a6e7d36f036
+summary:  2fd6d21f76 avcodec/bsf/null: port to the new BSF API (2026-12-08)
+synced:   2026-12-09
