@@ -1,0 +1,13 @@
+{
+  // Development configuration. Copy to manager.json (paths are relative to this folder).
+  // The installer writes its own manager.json to %ProgramData%\OpenPlayer.
+  "http": { "host": "0.0.0.0", "port": 8443 },
+  "dataDir": "../data",
+  "render": {
+    "path": "../../cpp/build/windows-msvc/bin/Release/OpenPlayerRender.exe",
+    "logDir": "../data/logs",
+    "logLevel": "info"
+  },
+  "watchdog": { "heartbeatIntervalMs": 1000, "heartbeatTtlMs": 10000 },
+  "limits": { "maxSources": 32, "maxPlaying": 8 }
+}

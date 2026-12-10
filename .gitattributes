@@ -1,0 +1,7 @@
+# Keep vendored upstream trees byte-identical (their build files need LF).
+third_party/ffmpeg/src/** -text
+third_party/gstreamer/src/** -text
+
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.iss text eol=crlf

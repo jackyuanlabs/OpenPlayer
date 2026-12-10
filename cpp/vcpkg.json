@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "openplayer",
+  "version-string": "0.1.0",
+  "description": "OpenPlayerRender worker (C++) and the native libraries the FFmpeg build links against",
+  "dependencies": [
+    "grpc",
+    "protobuf",
+    "libsrt",
+    "openssl",
+    { "name": "libdatachannel", "default-features": false, "features": ["srtp"] },
+    "opus",
+    "x264",
+    "ffnvcodec",
+    "libvpl",
+    "amd-amf",
+    "nlohmann-json",
+    "spdlog",
+    "gtest"
+  ]
+}

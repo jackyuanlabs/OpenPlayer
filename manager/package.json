@@ -1,0 +1,37 @@
+{
+  "name": "@openplayer/manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenPlayerManager: web API (HTTPS/WSS), persistence, render-worker supervision over gRPC",
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "start": "node src/main.ts",
+    "create-admin": "node src/main.ts create-admin",
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.0",
+    "@fastify/helmet": "^13.0.0",
+    "@fastify/rate-limit": "^10.0.0",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.0.0",
+    "@grpc/grpc-js": "^1.14.0",
+    "@grpc/proto-loader": "^0.8.0",
+    "@openplayer/shared": "*",
+    "@peculiar/x509": "^1.14.0",
+    "fastify": "^5.0.0",
+    "kysely": "^0.28.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "ws": "^8.18.0"
+  }
+}

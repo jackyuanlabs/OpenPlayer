@@ -1,0 +1,23 @@
+{
+  "name": "openplayer",
+  "private": true,
+  "description": "OpenPlayer: live-stream player (manager service, web UI, shared schemas)",
+  "license": "GPL-3.0-or-later",
+  "workspaces": [
+    "shared",
+    "manager",
+    "web"
+  ],
+  "engines": {
+    "node": ">=24.7"
+  },
+  "scripts": {
+    "dev:manager": "npm run dev -w manager",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web && npm run build -w manager",
+    "start": "npm start -w manager",
+    "test": "npm test -w manager",
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w manager && npm run typecheck -w web",
+    "create-admin": "npm run create-admin -w manager --"
+  }
+}

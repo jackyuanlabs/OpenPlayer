@@ -1,0 +1,42 @@
+OpenPlayer is free software under the GNU General Public License version 3 (LICENSE.txt).
+It includes the following components, each under its own license.
+
+GStreamer (gstreamer\)
+  GNU Lesser General Public License 2.1 or later; some plugins are under other licenses
+  (for example x264: GPL-2.0-or-later). https://gstreamer.freedesktop.org
+  The source of the shipped GStreamer modules is in the OpenPlayer source repository
+  (third_party/gstreamer/src); the version is listed below.
+
+FFmpeg (avcodec, avformat, avfilter, avutil, swresample, swscale DLLs)
+  Built with --enable-gpl --enable-version3: GNU General Public License 3.0 or later.
+  https://ffmpeg.org
+  Includes libx264 (GPL-2.0-or-later), libsrt (MPL-2.0), libopus (BSD-3-Clause),
+  oneVPL (MIT), NVIDIA codec headers (MIT), AMD AMF headers (MIT).
+  The source is in the OpenPlayer source repository (third_party/ffmpeg/src).
+
+libdatachannel (WebRTC), libjuice, libsrtp, usrsctp, plog
+  Mozilla Public License 2.0 / BSD-3-Clause. https://github.com/paullouisageneau/libdatachannel
+
+Secure Reliable Transport (libsrt)
+  Mozilla Public License 2.0. https://github.com/Haivision/srt
+
+gRPC, Protocol Buffers, Abseil, RE2, c-ares
+  Apache License 2.0 / BSD-3-Clause / MIT. https://grpc.io
+
+OpenSSL
+  Apache License 2.0. https://www.openssl.org
+
+Opus
+  BSD-3-Clause. https://opus-codec.org
+
+spdlog, fmt
+  MIT. https://github.com/gabime/spdlog
+
+Node.js (embedded in OpenPlayerManager.exe)
+  MIT and the licenses listed at https://github.com/nodejs/node/blob/main/LICENSE
+
+Microsoft Visual C++ Redistributable
+  Installed by the setup program when missing; Microsoft Software License Terms.
+
+The JavaScript packages bundled into OpenPlayerManager.exe and their license comments
+are listed at the end of this file.

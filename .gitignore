@@ -66,3 +66,35 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Node
+node_modules/
+web/dist/
+manager/dist/
+
+# Manager runtime data and local config
+manager/data/
+manager/config/manager.json
+
+# C++ build output and vcpkg packages
+cpp/vcpkg_installed/
+cpp/vcpkg-install.log
+
+# Third-party binaries (fetched/built by scripts; vendored sources ARE tracked)
+third_party/ffmpeg/build/
+third_party/ffmpeg/install/
+third_party/gstreamer/runtime/
+third_party/gstreamer/include/
+third_party/gstreamer/lib/
+
+# Installer staging and output
+installer/stage/
+installer/output/
+installer/tools/
+
+logs/
+.vs/
+.vscode/
+
+# scripts/package.ps1 output (staged layout and installer)
+/build/

@@ -1,0 +1,237 @@
+// OpenPlayerManager <-> OpenPlayerRender control protocol.
+//
+// The manager hosts RenderControl on 127.0.0.1. Every render worker (one OpenPlayerRender.exe
+// per Live Source) dials in and keeps one bidirectional stream open for its whole life:
+//
+//   worker  -> Hello (worker id + single-use token from env OPENPLAYER_TOKEN)
+//   manager -> Configure (the Live Source, incl. secrets; never on the command line)
+//   worker  -> StateChange STANDBY (engine initialised, ready to play)
+//   manager -> Play / Stop / WhepOffer / WhepDelete / Configure / Shutdown ...
+//   worker  -> Heartbeat every heartbeat_interval_ms, Stats ~1 Hz, StateChange, Log, WhepAnswer
+//
+// The manager kills a worker that sends no heartbeat for its TTL (10 s by default).
+syntax = "proto3";
+
+package openplayer.v1;
+
+service RenderControl {
+  rpc Connect(stream RenderEvent) returns (stream ManagerCommand);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared types
+// ---------------------------------------------------------------------------------------------
+
+enum Engine {
+  ENGINE_UNSPECIFIED = 0;
+  ENGINE_GSTREAMER = 1;
+  ENGINE_FFMPEG = 2;
+}
+
+enum RenderState {
+  RENDER_STATE_UNSPECIFIED = 0;
+  RENDER_STATE_INITIALIZING = 1;  // process started, engine warming up
+  RENDER_STATE_STANDBY = 2;       // warmed up, pipeline not running
+  RENDER_STATE_CONNECTING = 3;    // Play received, connecting to the source
+  RENDER_STATE_PLAYING = 4;       // decoding and serving WebRTC
+  RENDER_STATE_RECONNECTING = 5;  // source lost, retrying
+  RENDER_STATE_STOPPING = 6;
+  RENDER_STATE_ERROR = 7;         // pipeline failed; back to standby on the next Play/Stop
+}
+
+enum SourceType {
+  SOURCE_TYPE_UNSPECIFIED = 0;
+  SOURCE_TYPE_SRT = 1;
+  SOURCE_TYPE_WEBRTC = 2;   // WHEP pull
+  SOURCE_TYPE_RTMP = 3;
+  SOURCE_TYPE_RTSP = 4;
+  SOURCE_TYPE_UDP = 5;      // MPEG-TS over UDP / RTP, unicast or multicast
+  SOURCE_TYPE_HLS = 6;      // HLS / HTTP(S)
+}
+
+enum SrtMode {
+  SRT_MODE_UNSPECIFIED = 0;  // caller
+  SRT_MODE_CALLER = 1;
+  SRT_MODE_LISTENER = 2;
+  SRT_MODE_RENDEZVOUS = 3;
+}
+
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  LOG_LEVEL_DEBUG = 1;
+  LOG_LEVEL_INFO = 2;
+  LOG_LEVEL_WARNING = 3;
+  LOG_LEVEL_ERROR = 4;
+}
+
+message SrtOptions {
+  SrtMode mode = 1;
+  string passphrase = 2;   // empty = no encryption; otherwise 10..79 characters
+  uint32 pbkeylen = 3;     // 0 (default), 16, 24 or 32
+  string stream_id = 4;    // up to 512 characters
+  uint32 latency_ms = 5;   // 0 = library default (120 ms)
+}
+
+message WebRtcOptions {
+  string bearer_token = 1;  // optional Authorization: Bearer for the WHEP endpoint
+}
+
+message RtspOptions {
+  bool tcp = 1;  // RTP over RTSP/TCP instead of UDP
+}
+
+message UdpOptions {
+  string multicast_interface = 1;  // local interface address for multicast joins
+}
+
+message LiveSource {
+  string id = 1;
+  string name = 2;
+  SourceType type = 3;
+  // Full source URL with no secrets in it, e.g. srt://10.0.0.5:9000, rtmp://host/app/key,
+  // udp://239.1.1.1:5000, https://host/whep/cam1. The manager builds it from host+port when
+  // the user entered those instead.
+  string url = 4;
+  SrtOptions srt = 5;
+  WebRtcOptions webrtc = 6;
+  RtspOptions rtsp = 7;
+  UdpOptions udp = 8;
+}
+
+message OutputSettings {
+  uint32 max_width = 1;        // the encoder downscales larger sources (keeps aspect ratio)
+  uint32 max_height = 2;
+  uint32 bitrate_kbps = 3;
+  uint32 gop_ms = 4;           // periodic IDR; additional IDRs on PLI / new viewers
+  string encoder = 5;          // "auto" or one of Hello.encoders
+  uint32 max_viewers = 6;      // WebRTC peers per source
+}
+
+message RenderStats {
+  // Input
+  double input_bitrate_kbps = 1;
+  uint64 input_bytes = 2;
+  int64 input_packets_lost = 3;
+  int64 input_packets_retransmitted = 4;
+  double input_rtt_ms = 5;
+  // Decode
+  string video_codec = 6;
+  uint32 width = 7;
+  uint32 height = 8;
+  double fps_in = 9;
+  uint64 frames_decoded = 10;
+  uint64 frames_dropped = 11;
+  string audio_codec = 12;
+  uint32 audio_sample_rate = 13;
+  uint32 audio_channels = 14;
+  // Encode / output
+  string encoder = 15;
+  uint32 output_width = 16;
+  uint32 output_height = 17;
+  double fps_out = 18;
+  double output_bitrate_kbps = 19;
+  uint32 viewers = 20;
+  // General
+  uint64 uptime_ms = 21;       // since the current Play
+  uint32 reconnects = 22;
+  uint64 startup_ms = 23;      // Play -> first frame encoded, for the last Play
+}
+
+// ---------------------------------------------------------------------------------------------
+// Worker -> manager
+// ---------------------------------------------------------------------------------------------
+
+message RenderEvent {
+  oneof event {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    StateChange state = 3;
+    Stats stats = 4;
+    Log log = 5;
+    WhepAnswer whep_answer = 6;
+  }
+}
+
+message Hello {
+  string worker_id = 1;          // from --worker-id
+  string token = 2;              // from env OPENPLAYER_TOKEN, single use
+  uint32 pid = 3;
+  string version = 4;
+  Engine engine = 5;
+  repeated string encoders = 6;  // H.264 encoders usable on this machine, best first
+}
+
+message Heartbeat {
+  uint64 seq = 1;
+  int64 sent_unix_ms = 2;
+  RenderState state = 3;
+  // Advanced by the pipeline's own loop (not by incoming data). Lets the manager detect a hung
+  // pipeline thread even while the heartbeat thread is still alive.
+  int64 last_pipeline_tick_unix_ms = 4;
+}
+
+message StateChange {
+  RenderState state = 1;
+  string message = 2;
+}
+
+message Stats {
+  RenderStats stats = 1;
+}
+
+message Log {
+  LogLevel level = 1;
+  string message = 2;
+  int64 unix_ms = 3;
+}
+
+message WhepAnswer {
+  string request_id = 1;
+  string session_id = 2;  // used in DELETE /whep/<session_id>
+  string sdp = 3;
+  string error = 4;       // set instead of sdp when the offer was rejected
+}
+
+// ---------------------------------------------------------------------------------------------
+// Manager -> worker
+// ---------------------------------------------------------------------------------------------
+
+message ManagerCommand {
+  oneof command {
+    Configure configure = 1;
+    Play play = 2;
+    Stop stop = 3;
+    WhepOffer whep_offer = 4;
+    WhepDelete whep_delete = 5;
+    Shutdown shutdown = 6;
+  }
+}
+
+// Sent right after Hello is accepted, and again whenever the source or output settings change.
+// While playing, the worker restarts its pipeline with the new configuration.
+message Configure {
+  LiveSource source = 1;
+  OutputSettings output = 2;
+  uint32 heartbeat_interval_ms = 3;
+  uint32 ice_udp_port = 4;           // the single UDP port this worker's WebRTC peers share
+  repeated string ice_addresses = 5; // optional: restrict advertised host candidates
+}
+
+message Play {}
+
+message Stop {
+  string reason = 1;
+}
+
+message WhepOffer {
+  string request_id = 1;
+  string sdp = 2;
+}
+
+message WhepDelete {
+  string session_id = 1;
+}
+
+message Shutdown {
+  string reason = 1;
+}
