@@ -84,6 +84,7 @@ export const api = {
   uploadCertificate: (cert: string, key: string) => request<SettingsView>('POST', '/api/settings/certificate', { cert, key }),
   removeCertificate: () => request<SettingsView>('DELETE', '/api/settings/certificate'),
   regenerateCertificate: () => request<SettingsView>('POST', '/api/settings/certificate/regenerate'),
+  restartService: () => request<{ restarting: boolean }>('POST', '/api/settings/restart'),
 
   users: () => request<UserView[]>('GET', '/api/admin/users'),
   createUser: (input: CreateUserInput) => request<UserView>('POST', '/api/admin/users', input),

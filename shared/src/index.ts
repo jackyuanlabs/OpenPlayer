@@ -302,11 +302,21 @@ export const SettingsSchema = z.object({
   }),
   network: z
     .object({
+      // HTTPS port of the web interface and API. null = http.port of manager.json (set by the
+      // installer). Applies when the service restarts.
+      apiPort: z.number().int().min(1).max(65535).nullable().default(null),
       iceUdpPortBase: z.number().int().min(1024).max(65000).default(50000),
       // Restrict the addresses advertised to browsers (empty = all LAN interfaces).
       iceAddresses: z.array(HostSchema).max(16).default([]),
     })
-    .default({ iceUdpPortBase: 50000, iceAddresses: [] }),
+    .default({ apiPort: null, iceUdpPortBase: 50000, iceAddresses: [] }),
+  // Windows Firewall rules for the web interface and the video, applied when the service starts.
+  security: z
+    .object({
+      firewall: z.boolean().default(true),
+      firewallPublic: z.boolean().default(true),
+    })
+    .default({ firewall: true, firewallPublic: true }),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export const UpdateSettingsSchema = z.object({
@@ -314,18 +324,44 @@ export const UpdateSettingsSchema = z.object({
   output: OutputSettingsSchema.partial().optional(),
   network: z
     .object({
+      apiPort: z.number().int().min(1).max(65535).nullable().optional(),
       iceUdpPortBase: z.number().int().min(1024).max(65000).optional(),
       iceAddresses: z.array(HostSchema).max(16).optional(),
     })
     .optional(),
+  security: z
+    .object({
+      firewall: z.boolean().optional(),
+      firewallPublic: z.boolean().optional(),
+    })
+    .optional(),
 });
+
+/** Settings that the running service only picks up when it restarts. */
+export const RESTART_SETTINGS = ['apiPort', 'firewall'] as const;
+export type RestartSetting = (typeof RESTART_SETTINGS)[number];
 export type UpdateSettingsInput = z.input<typeof UpdateSettingsSchema>;
 
 export interface SettingsView extends Settings {
   /** Read-only information about this installation. */
   info: {
     version: string;
+    /** Port the web interface runs on now. */
     httpsPort: number;
+    /** Port it will use after the next restart (network.apiPort, else manager.json). */
+    apiPort: number;
+    /** Saved settings the running service does not use yet. */
+    restartPending: RestartSetting[];
+    /** The manager runs under OpenPlayerService and can be restarted from the web interface. */
+    restartAvailable: boolean;
+    /** Problems found while starting, e.g. a port that was in use. */
+    startupWarnings: string[];
+    firewall: {
+      /** The service manages the Windows Firewall rules (installed OpenPlayer only). */
+      managed: boolean;
+      /** Why applying the rules failed at the last start. */
+      error: string | null;
+    };
     hostname: string;
     addresses: string[];
     maxPlaying: number;

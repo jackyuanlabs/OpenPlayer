@@ -1,8 +1,10 @@
 // OpenPlayerManager entry point.
 //
-//   OpenPlayerManager.exe [--config <manager.json>] [--stop-on-stdin-close]
+//   OpenPlayerManager.exe [--config <manager.json>] [--stop-on-stdin-close] [--restartable]
 //                                                                  run the service (the Windows
-//                                                                  service host closes stdin to stop)
+//                                                                  service host closes stdin to stop,
+//                                                                  and starts it again when it exits
+//                                                                  with EXIT_RESTART)
 //   OpenPlayerManager.exe create-admin --username <name> [--role admin|operator|viewer]
 //                         [--password-stdin | --password-file <f>] [--config <file>]
 //                                                                  create a user (installer)
@@ -21,6 +23,9 @@ import { randomToken } from './security/crypto.ts';
 import { CertificateStore, lanAddresses } from './tls/cert.ts';
 import { UserRepository } from './users/repository.ts';
 import { VERSION } from './version.ts';
+
+/** Exit code that asks OpenPlayerService to start the manager again at once (Settings → Restart). */
+const EXIT_RESTART = 75;
 
 function defaultConfigFile(): string {
   if (process.env.OPENPLAYER_CONFIG) return process.env.OPENPLAYER_CONFIG;
@@ -42,6 +47,7 @@ const { values } = parseArgs({
     'password-stdin': { type: 'boolean', default: false },
     'password-file': { type: 'string' },
     'stop-on-stdin-close': { type: 'boolean', default: false },
+    restartable: { type: 'boolean', default: false },
     version: { type: 'boolean', default: false },
   },
 });
@@ -113,7 +119,8 @@ async function regenCert(): Promise<void> {
 
 async function run(): Promise<void> {
   const cfg = config();
-  const service = await buildApp(cfg);
+  let stop: (signal: string, code?: number) => Promise<void> = async () => undefined;
+  const service = await buildApp(cfg, values.restartable ? { restart: () => void stop('restart requested', EXIT_RESTART) } : {});
   const { httpPort, renderPort } = await service.listen();
   const scheme = cfg.http.insecureHttp ? 'http' : 'https';
   const urls = ['localhost', ...lanAddresses()].map((h) => `${scheme}://${h}:${httpPort}`);
@@ -123,14 +130,14 @@ async function run(): Promise<void> {
   }
 
   let closing = false;
-  const stop = async (signal: string) => {
+  stop = async (signal: string, code = 0) => {
     if (closing) return;
     closing = true;
     service.app.log.info({ signal }, 'shutting down');
-    const force = setTimeout(() => process.exit(1), 15_000);
+    const force = setTimeout(() => process.exit(code || 1), 15_000);
     force.unref();
     await service.close();
-    process.exit(0);
+    process.exit(code);
   };
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) process.on(signal, () => void stop(signal));
   if (values['stop-on-stdin-close']) {

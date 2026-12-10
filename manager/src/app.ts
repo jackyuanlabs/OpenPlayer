@@ -12,10 +12,12 @@ import type { ApiError } from '@openplayer/shared';
 import { registerAuth } from './auth/plugin.ts';
 import { authRoutes } from './auth/routes.ts';
 import { SessionStore } from './auth/sessions.ts';
-import { resolveAppPath, resolvePath, type Config } from './config.ts';
+import type { RestartSetting } from '@openplayer/shared';
+import { isSingleExecutable, resolveAppPath, resolvePath, type Config } from './config.ts';
 import { openDatabase, type Db } from './db/index.ts';
 import { HttpError } from './errors.ts';
 import { EventHub } from './events/hub.ts';
+import { NetshFirewall, type Firewall } from './firewall.ts';
 import { RenderLauncher } from './render/launcher.ts';
 import { RenderServer } from './render/server.ts';
 import { Supervisor, type ProcessLauncher } from './render/supervisor.ts';
@@ -39,6 +41,21 @@ export interface AppOptions {
   now?: () => number;
   /** Supervisor tick interval (ms); 0 disables the timer (tests call tick() themselves). */
   tickIntervalMs?: number;
+  /**
+   * Windows Firewall rules (Settings → Security). Default: netsh for the installed executable on
+   * Windows, none otherwise (a development run must not open the firewall for node.exe).
+   */
+  firewall?: Firewall | null;
+  /** Restarts the manager (it runs under OpenPlayerService); absent: no restart from the web UI. */
+  restart?: () => void;
+}
+
+/** What the running service applied when it started; Settings changes after that wait for a restart. */
+interface StartupState {
+  apiPort: number;
+  firewall: { enabled: boolean; publicNetworks: boolean };
+  firewallError: string | null;
+  warnings: string[];
 }
 
 export interface App {
@@ -109,10 +126,17 @@ export async function buildApp(config: Config, options: AppOptions = {}): Promis
     limits: config.limits,
   });
 
+  const renderPath = config.render.path ? resolvePath(config, config.render.path) : defaultRenderPath();
+  const firewall =
+    options.firewall !== undefined
+      ? options.firewall
+      : config.windowsFirewall && process.platform === 'win32' && isSingleExecutable()
+        ? new NetshFirewall(process.execPath, renderPath)
+        : null;
   const launcher =
     options.launcher ??
     new RenderLauncher({
-      renderPath: config.render.path ? resolvePath(config, config.render.path) : defaultRenderPath(),
+      renderPath,
       logDir: resolvePath(config, config.render.logDir),
       dataDir,
       logLevel: config.render.logLevel,
@@ -158,6 +182,18 @@ export async function buildApp(config: Config, options: AppOptions = {}): Promis
   });
 
   let httpPort = config.http.port;
+  const configuredApiPort = () => settings.get().network.apiPort ?? config.http.port;
+  let startup: StartupState | null = null;
+  const restartPending = (): RestartSetting[] => {
+    if (!startup) return [];
+    const pending: RestartSetting[] = [];
+    if (configuredApiPort() !== startup.apiPort) pending.push('apiPort');
+    const sec = settings.get().security;
+    if (firewall && (sec.firewall !== startup.firewall.enabled || sec.firewallPublic !== startup.firewall.publicNetworks)) {
+      pending.push('firewall');
+    }
+    return pending;
+  };
   registerAuth(app, { sessions, allowedOrigins: config.allowedOrigins });
   await authRoutes(app, { users, sessions, secureCookie: tls !== null });
   await sourceRoutes(app, { sources });
@@ -174,6 +210,11 @@ export async function buildApp(config: Config, options: AppOptions = {}): Promis
       (app.server as HttpsServer).setSecureContext({ cert: material.cert, key: material.key });
     },
     httpsPort: () => httpPort,
+    apiPort: configuredApiPort,
+    restartPending,
+    restart: options.restart ?? null,
+    startupWarnings: () => startup?.warnings ?? [],
+    firewall: () => ({ managed: firewall !== null, error: startup?.firewallError ?? null }),
     limits: config.limits,
   });
   hub.register(app, { sessions, sources, allowedOrigins: config.allowedOrigins });
@@ -210,9 +251,37 @@ export async function buildApp(config: Config, options: AppOptions = {}): Promis
       const interval = options.tickIntervalMs ?? 200;
       if (interval > 0) tickTimer = setInterval(() => supervisor.tick(), interval);
       await sources.startAll();
-      await app.listen({ host: config.http.host, port: config.http.port });
+
+      const sec = settings.get().security;
+      const state: StartupState = {
+        apiPort: configuredApiPort(),
+        firewall: { enabled: sec.firewall, publicNetworks: sec.firewallPublic },
+        firewallError: null,
+        warnings: [],
+      };
+      if (firewall) {
+        try {
+          await firewall.apply(state.firewall);
+          app.log.info(state.firewall, 'Windows Firewall rules applied');
+        } catch (e) {
+          state.firewallError = (e as Error).message;
+          app.log.error({ err: e }, 'could not apply the Windows Firewall rules');
+        }
+      }
+      try {
+        await app.listen({ host: config.http.host, port: state.apiPort });
+      } catch (e) {
+        // A port chosen in Settings that cannot be used must not lock everyone out: fall back to
+        // the installer's port from manager.json.
+        if (state.apiPort === config.http.port) throw e;
+        const reason = (e as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'it is used by another program' : (e as Error).message;
+        state.warnings.push(`Port ${state.apiPort} could not be used (${reason}); the web interface runs on port ${config.http.port} instead.`);
+        app.log.error({ err: e, port: state.apiPort }, `API port unavailable; falling back to ${config.http.port}`);
+        await app.listen({ host: config.http.host, port: config.http.port });
+      }
+      startup = state;
       const addr = app.server.address();
-      httpPort = typeof addr === 'object' && addr ? addr.port : config.http.port;
+      httpPort = typeof addr === 'object' && addr ? addr.port : state.apiPort;
       return { httpPort, renderPort };
     },
     async close() {

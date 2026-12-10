@@ -1,9 +1,42 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
-import { canConfigure, type SettingsView, type UpdateSettingsInput } from '@openplayer/shared';
+import { canConfigure, type RestartSetting, type SettingsView, type UpdateSettingsInput } from '@openplayer/shared';
 import { api, errorText } from '../api.ts';
 import { useUser } from '../auth.tsx';
 import { encoderLabel } from '../format.ts';
+
+const RESTART_LABEL: Record<RestartSetting, string> = { apiPort: 'API port', firewall: 'Windows Firewall' };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Same-origin /api/health; false while the manager is down. */
+async function healthy(): Promise<boolean> {
+  try {
+    return (await fetch('/api/health', { cache: 'no-store' })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restarts the service and brings this page back: reloads it when the port stays the same, or
+ * opens the new address when the API port changed (the page cannot probe another port: its
+ * Content-Security-Policy only allows its own origin).
+ */
+async function restartAndReconnect(s: SettingsView): Promise<void> {
+  await api.restartService();
+  const currentPort = Number(location.port || (location.protocol === 'https:' ? 443 : 80));
+  // Wait for the running manager to go away...
+  for (let i = 0; i < 40 && (await healthy()); i++) await sleep(250);
+  if (s.info.apiPort !== currentPort) {
+    await sleep(4000);
+    location.href = `${location.protocol}//${location.hostname}:${s.info.apiPort}/${location.hash}`;
+    return;
+  }
+  // ...and for the new one to answer.
+  for (let i = 0; i < 120 && !(await healthy()); i++) await sleep(500);
+  location.reload();
+}
 
 const RESOLUTIONS: [number, number, string][] = [
   [1920, 1080, '1080p (1920×1080)'],
@@ -19,6 +52,7 @@ export function SettingsPage() {
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
 
   const update = useMutation({
     mutationFn: (input: UpdateSettingsInput) => api.updateSettings(input),
@@ -26,15 +60,33 @@ export function SettingsPage() {
       setError(null);
       setSaved(null);
     },
-    onSuccess: (view) => {
+    onSuccess: (view, input) => {
       qc.setQueryData(['settings'], view);
-      setSaved('Saved.');
+      // Changes that wait for a restart are announced by the restart banner instead.
+      const waits = (input.security !== undefined || input.network?.apiPort !== undefined) && view.info.restartPending.length > 0;
+      setSaved(waits ? null : 'Saved.');
     },
     onError: (e) => setError(errorText(e)),
   });
 
   if (!settings.data) return <div className="empty">{settings.isError ? errorText(settings.error) : 'Loading…'}</div>;
   const s = settings.data;
+  const canRestart = admin && s.info.restartAvailable;
+  const restart = () => {
+    const moving = s.info.apiPort !== s.info.httpsPort;
+    const question =
+      'Restart the OpenPlayer service now?\n\nPlaying sources stop for a few seconds and then play again; every browser reconnects.' +
+      (moving ? `\n\nThe web interface moves to port ${s.info.apiPort}.` : '');
+    if (!confirm(question)) return;
+    setError(null);
+    setSaved(null);
+    setRestarting(true);
+    restartAndReconnect(s).catch((e) => {
+      setRestarting(false);
+      setError(errorText(e));
+    });
+  };
+  const pending = s.info.restartPending;
 
   return (
     <>
@@ -44,15 +96,38 @@ export function SettingsPage() {
           <p className="muted">Apply to every live source on this player.{!admin && ' Only administrators can change them.'}</p>
         </div>
       </div>
+      {s.info.startupWarnings.map((w) => (
+        <div key={w} className="alert error page-alert">
+          {w}
+        </div>
+      ))}
       {error && <div className="alert error page-alert">{error}</div>}
-      {saved && <div className="alert success page-alert">{saved}</div>}
+      {restarting ? (
+        <div className="alert warn page-alert">Restarting the OpenPlayer service… This page reconnects when it is back.</div>
+      ) : (
+        pending.length > 0 && (
+          <div className="alert warn page-alert alert-row">
+            <span>
+              Saved, applies after a restart: {pending.map((p) => RESTART_LABEL[p]).join(', ')}.
+              {!canRestart && ` Restart the OpenPlayer service on ${s.info.hostname} to apply.`}
+            </span>
+            {canRestart && (
+              <button className="btn primary" onClick={restart}>
+                Restart service
+              </button>
+            )}
+          </div>
+        )
+      )}
+      {saved && !restarting && <div className="alert success page-alert">{saved}</div>}
 
       <div className="settings">
         <EngineCard s={s} admin={admin} busy={update.isPending} onSave={(engine) => update.mutate({ engine })} />
         <OutputCard s={s} admin={admin} busy={update.isPending} onSave={(output) => update.mutate({ output })} />
         <NetworkCard s={s} admin={admin} busy={update.isPending} onSave={(network) => update.mutate({ network })} />
+        <SecurityCard s={s} admin={admin} busy={update.isPending} onSave={(security) => update.mutate({ security })} />
         <CertificateCard s={s} admin={admin} onError={setError} onSaved={setSaved} />
-        <AboutCard s={s} />
+        <AboutCard s={s} canRestart={canRestart} restarting={restarting} onRestart={restart} />
       </div>
     </>
   );
@@ -184,26 +259,36 @@ function OutputCard({ s, admin, busy, onSave }: { s: SettingsView; admin: boolea
 }
 
 function NetworkCard({ s, admin, busy, onSave }: { s: SettingsView; admin: boolean; busy: boolean; onSave(n: UpdateSettingsInput['network']): void }) {
+  const [apiPort, setApiPort] = useState(String(s.info.apiPort));
   const [base, setBase] = useState(String(s.network.iceUdpPortBase));
   const [addresses, setAddresses] = useState(s.network.iceAddresses.join(', '));
   useEffect(() => {
+    setApiPort(String(s.info.apiPort));
     setBase(String(s.network.iceUdpPortBase));
     setAddresses(s.network.iceAddresses.join(', '));
-  }, [s.network]);
+  }, [s.network, s.info.apiPort]);
   const list = addresses.split(/[\s,]+/).filter(Boolean);
-  const dirty = Number(base) !== s.network.iceUdpPortBase || list.join(',') !== s.network.iceAddresses.join(',');
+  const portChanged = Number(apiPort) !== s.info.apiPort;
+  const dirty = portChanged || Number(base) !== s.network.iceUdpPortBase || list.join(',') !== s.network.iceAddresses.join(',');
   const first = Number(base) || s.network.iceUdpPortBase;
   return (
     <Card
       title="Network"
       description={
         <>
-          Video reaches browsers over UDP: one port per source, from {first} to {first + s.info.iceUdpPortCount - 1}. The firewall must allow
-          these UDP ports and TCP port {s.info.httpsPort}.
+          Browsers open the web interface and the API on TCP port {s.info.httpsPort}. Video reaches them over UDP: one port per source, from{' '}
+          {first} to {first + s.info.iceUdpPortCount - 1}.
         </>
       }
     >
       <div className="settings-grid">
+        <label className="field">
+          <span>API port</span>
+          <input inputMode="numeric" disabled={!admin} value={apiPort} onChange={(e) => setApiPort(e.target.value.replace(/\D/g, '').slice(0, 5))} />
+          <small className="muted">
+            HTTPS port of the web interface and the API (https://{s.info.hostname}:{Number(apiPort) || s.info.apiPort}/). Applies after a restart.
+          </small>
+        </label>
         <label className="field">
           <span>First WebRTC UDP port</span>
           <input inputMode="numeric" disabled={!admin} value={base} onChange={(e) => setBase(e.target.value.replace(/\D/g, '').slice(0, 5))} />
@@ -216,7 +301,70 @@ function NetworkCard({ s, admin, busy, onSave }: { s: SettingsView; admin: boole
       </div>
       {admin && (
         <div className="card-foot">
-          <button className="btn primary" disabled={!dirty || busy} onClick={() => onSave({ iceUdpPortBase: Number(base), iceAddresses: list })}>
+          <button
+            className="btn primary"
+            disabled={!dirty || busy}
+            onClick={() => onSave({ ...(portChanged ? { apiPort: Number(apiPort) } : {}), iceUdpPortBase: Number(base), iceAddresses: list })}
+          >
+            Save
+          </button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function SecurityCard({ s, admin, busy, onSave }: { s: SettingsView; admin: boolean; busy: boolean; onSave(v: UpdateSettingsInput['security']): void }) {
+  const [v, setV] = useState(s.security);
+  useEffect(() => setV(s.security), [s.security]);
+  const dirty = v.firewall !== s.security.firewall || v.firewallPublic !== s.security.firewallPublic;
+  const options = [
+    {
+      key: 'firewall' as const,
+      label: 'Allow other computers on the network (Windows Firewall)',
+      help: 'Lets other computers open the web interface and receive video. Off: only this computer can use OpenPlayer.',
+      disabled: false,
+    },
+    {
+      key: 'firewallPublic' as const,
+      label: 'Also on networks marked as public',
+      help: 'Windows treats networks marked as public (cafés, hotels, some Wi-Fi at home) more strictly. Off: domain and private networks only.',
+      disabled: !v.firewall,
+    },
+  ];
+  return (
+    <Card
+      title="Security"
+      description="OpenPlayer adds its Windows Firewall rules when the service starts. They allow OpenPlayer's programs rather than single ports, so a port change needs no new rule. Changes apply after a restart."
+    >
+      <div className="check-cards">
+        {options.map((o) => {
+          const off = !admin || o.disabled;
+          const checked = o.key === 'firewallPublic' ? v.firewall && v.firewallPublic : v[o.key];
+          return (
+            <label key={o.key} className={['radio-card', checked ? 'active' : '', off ? 'disabled' : ''].filter(Boolean).join(' ')}>
+              <input type="checkbox" checked={checked} disabled={off} onChange={(e) => setV({ ...v, [o.key]: e.target.checked })} />
+              <span>
+                <strong>{o.label}</strong>
+                <small className="muted">{o.help}</small>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {!s.info.firewall.managed && (
+        <p className="muted">
+          OpenPlayer does not change the Windows Firewall here: it is not running as the installed service, or its manager.json turns this off
+          (&quot;windowsFirewall&quot;: false). The settings are still saved.
+        </p>
+      )}
+      {s.info.firewall.error && <div className="alert error">The firewall rules could not be applied when the service started: {s.info.firewall.error}</div>}
+      {admin && (
+        <div className="card-foot">
+          <button className="btn" disabled={!dirty || busy} onClick={() => setV(s.security)}>
+            Reset
+          </button>
+          <button className="btn primary" disabled={!dirty || busy} onClick={() => onSave(v)}>
             Save
           </button>
         </div>
@@ -310,7 +458,7 @@ function CertificateCard({ s, admin, onError, onSaved }: { s: SettingsView; admi
   );
 }
 
-function AboutCard({ s }: { s: SettingsView }) {
+function AboutCard({ s, canRestart, restarting, onRestart }: { s: SettingsView; canRestart: boolean; restarting: boolean; onRestart(): void }) {
   const scheme = s.info.certificate ? 'https' : 'http';
   return (
     <Card title="About this player">
@@ -333,6 +481,13 @@ function AboutCard({ s }: { s: SettingsView }) {
           {s.info.maxSources} sources, {s.info.maxPlaying} playing at once
         </dd>
       </dl>
+      {canRestart && (
+        <div className="card-foot">
+          <button className="btn" disabled={restarting} onClick={onRestart}>
+            Restart service
+          </button>
+        </div>
+      )}
     </Card>
   );
 }

@@ -1,15 +1,16 @@
-// Global settings (engine, output, network), persisted as key/value rows in the settings table.
+// Global settings (engine, output, network, security), persisted as key/value rows in the settings table.
 import type { Kysely } from 'kysely';
 import { SettingsSchema, UpdateSettingsSchema, type EngineName, type Settings } from '@openplayer/shared';
 import type { Database } from '../db/schema.ts';
 
-const KEYS = ['engine', 'output', 'network'] as const;
+const KEYS = ['engine', 'output', 'network', 'security'] as const;
 type Key = (typeof KEYS)[number];
 
 export interface SettingsChange {
   settings: Settings;
   engineChanged: boolean;
   outputChanged: boolean;
+  /** The WebRTC ports or advertised addresses changed (playing sources must restart). */
   networkChanged: boolean;
 }
 
@@ -50,13 +51,17 @@ export class SettingsService {
       engine: patch.engine ?? cur.engine,
       output: { ...cur.output, ...patch.output },
       network: { ...cur.network, ...patch.network },
+      security: { ...cur.security, ...patch.security },
     });
     const changed = (k: Key) => JSON.stringify(next[k]) !== JSON.stringify(cur[k]);
     const result: SettingsChange = {
       settings: next,
       engineChanged: changed('engine'),
       outputChanged: changed('output'),
-      networkChanged: changed('network'),
+      // network.apiPort only applies after a restart: it must not restart playing sources.
+      networkChanged:
+        next.network.iceUdpPortBase !== cur.network.iceUdpPortBase ||
+        JSON.stringify(next.network.iceAddresses) !== JSON.stringify(cur.network.iceAddresses),
     };
     const now = Date.now();
     await this.#db.transaction().execute(async (trx) => {

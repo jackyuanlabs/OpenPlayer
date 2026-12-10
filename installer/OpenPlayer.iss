@@ -2,11 +2,12 @@
 ; passes AppVersion, StageDir and VCRedistMinMinor.
 ;
 ; Installs to Program Files\OpenPlayer, keeps its data in %ProgramData%\OpenPlayer (manager.json,
-; database, certificates, logs), registers the Windows service "OpenPlayer" and, optionally, the
-; Windows Firewall rules that let other computers on the network use it.
+; database, certificates, logs) and registers the Windows service "OpenPlayer". The service adds
+; the Windows Firewall rules itself when it starts (web interface: Settings > Security); the
+; uninstaller removes them.
 ;
 ; Silent install: OpenPlayer-x.y.z-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /PORT=8443
-;                 /ADMINPASSWORDFILE=<file holding the password> [/TASKS="firewall,firewall\public"]
+;                 /ADMINPASSWORDFILE=<file holding the password>
 ; (/ADMINPASSWORD=<password> also works, but Setup writes its command line to the /LOG file and the
 ; command line is visible to other processes; the file is read and left in place.)
 
@@ -48,11 +49,6 @@ UninstallDisplayIcon={app}\OpenPlayerManager.exe
 ; The service is stopped by PrepareToInstall; Restart Manager would only ask about it.
 CloseApplications=no
 RestartApplications=no
-
-[Tasks]
-; checkablealone: without it Inno unchecks a parent task whose children are all unchecked.
-Name: firewall; Description: "Allow other computers on the network to open OpenPlayer (Windows Firewall)"; Flags: checkablealone
-Name: firewall\public; Description: "Also on networks marked as public"; Flags: unchecked dontinheritcheck
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "vc_redist.x64.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -149,10 +145,11 @@ begin
   HasUsers := FileExists(DataDir() + '\openplayer.db');
   ChosenPort := ReadConfiguredPort();
 
-  SettingsPage := CreateInputQueryPage(wpSelectTasks, 'OpenPlayer settings',
+  SettingsPage := CreateInputQueryPage(wpSelectDir, 'OpenPlayer settings',
     'Web interface port and administrator account',
     'Browsers open OpenPlayer at https://<this computer>:<port>. Sign in as "admin" with the password below; ' +
-    'more users can be added in the web interface.');
+    'more users can be added in the web interface. The port and the Windows Firewall rules can be changed later ' +
+    'under Settings.');
   SettingsPage.Add('HTTPS port:', False);
   SettingsPage.Add('Password for the user "admin" (at least 10 characters):', True);
   SettingsPage.Add('Repeat the password:', True);
@@ -258,25 +255,6 @@ begin
   DeleteFile(PasswordFile);
 end;
 
-procedure AddFirewallRules();
-var
-  Profiles: String;
-begin
-  if WizardIsTaskSelected('firewall\public') then Profiles := 'any' else Profiles := 'domain,private';
-  RunHidden(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="OpenPlayer"', 'Configuring Windows Firewall...');
-  // Web interface (HTTPS + WebSocket).
-  RunHidden(ExpandConstant('{sys}\netsh.exe'),
-    'advfirewall firewall add rule name="OpenPlayer" dir=in action=allow protocol=TCP profile=' + Profiles +
-    ' program="' + ExpandConstant('{app}\OpenPlayerManager.exe') + '" description="OpenPlayer web interface"',
-    'Configuring Windows Firewall...');
-  // Video to browsers (WebRTC) and incoming SRT / UDP sources: any UDP port of the render processes,
-  // so changing the ports in Settings needs no new rule.
-  RunHidden(ExpandConstant('{sys}\netsh.exe'),
-    'advfirewall firewall add rule name="OpenPlayer" dir=in action=allow protocol=UDP profile=' + Profiles +
-    ' program="' + ExpandConstant('{app}\OpenPlayerRender.exe') + '" description="OpenPlayer video (WebRTC) and SRT/UDP sources"',
-    'Configuring Windows Firewall...');
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Data: String;
@@ -297,9 +275,7 @@ begin
 
   if not HasUsers then CreateAdministrator();
 
-  if WizardIsTaskSelected('firewall') then AddFirewallRules()
-  else RunHidden(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="OpenPlayer"', 'Configuring Windows Firewall...');
-
+  // The service adds the Windows Firewall rules when it starts (Settings > Security; on by default).
   if RunHidden(ExpandConstant('{app}\OpenPlayerService.exe'), 'install --start', 'Starting the OpenPlayer service...') <> 0 then
     MsgBox('The OpenPlayer service could not be started. See ' + Data + '\logs\manager.log.', mbError, MB_OK);
 end;

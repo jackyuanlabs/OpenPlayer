@@ -11,7 +11,8 @@
 // The manager runs inside a Job Object that kills every process in it when the service ends, so
 // render workers can never be left behind. A graceful stop closes the manager's stdin (it was
 // started with --stop-on-stdin-close), waits for it to shut its workers down, and then ends the
-// job. If the manager exits on its own, it is started again with backoff. Its output goes to
+// job. If the manager exits on its own, it is started again with backoff, or at once when it exits
+// with kExitRestart (a restart asked for in the web interface, --restartable). Its output goes to
 // %ProgramData%\OpenPlayer\logs\manager.log, rotated at 10 MiB (5 files kept).
 #include <windows.h>
 
@@ -33,6 +34,7 @@ constexpr wchar_t kDisplayName[] = L"OpenPlayer";
 constexpr wchar_t kDescription[] =
     L"OpenPlayer live-stream player: web interface (HTTPS) and the render processes that play live sources.";
 constexpr DWORD kStopTimeoutMs = 20'000;   // graceful manager shutdown before the job is killed
+constexpr DWORD kExitRestart = 75;         // OpenPlayerManager: "start me again" (Settings: Restart service)
 constexpr std::uintmax_t kLogMaxBytes = 10ull << 20;
 constexpr int kLogFiles = 5;
 
@@ -172,7 +174,7 @@ bool startManager(HANDLE job, RotatingLog& log, Child& child) {
     HANDLE inherit[] = {inRead, outWrite};
     UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, nullptr, nullptr);
 
-    std::wstring cmd = L"\"" + manager.wstring() + L"\" --config \"" + config.wstring() + L"\" --stop-on-stdin-close";
+    std::wstring cmd = L"\"" + manager.wstring() + L"\" --config \"" + config.wstring() + L"\" --stop-on-stdin-close --restartable";
     PROCESS_INFORMATION pi{};
     const BOOL ok = CreateProcessW(manager.c_str(), cmd.data(), nullptr, nullptr, TRUE,
                                    CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr,
@@ -249,10 +251,13 @@ int runSupervisor(void (*reportRunning)(), void (*reportStopPending)(DWORD waitH
             break;
         }
 
+        bool restartNow = false;
         if (ok) {
             DWORD code = 0;
             GetExitCodeProcess(child.process, &code);
-            log.line("OpenPlayerManager exited with code " + std::to_string(code));
+            restartNow = code == kExitRestart;
+            log.line(restartNow ? std::string("OpenPlayerManager restarting (requested from the web interface)")
+                                : "OpenPlayerManager exited with code " + std::to_string(code));
             exitCode = static_cast<int>(code);
             finishChild(child);
             // Its render processes may still be shutting down: end them before a new manager starts.
@@ -260,6 +265,10 @@ int runSupervisor(void (*reportRunning)(), void (*reportStopPending)(DWORD waitH
             CloseHandle(job);
             job = CreateJobObjectW(nullptr, nullptr);
             SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+        }
+        if (restartNow) {
+            backoff = 1s;
+            continue;
         }
         if (std::chrono::steady_clock::now() - started > 60s) backoff = 1s;
         log.line("restarting in " + std::to_string(backoff.count()) + " s");

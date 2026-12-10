@@ -375,3 +375,11 @@ select.compact { height: 30px; width: auto; }
 /* Live sources list: stats in one row so a card stays compact. */
 .stream-side .stats { grid-template-columns: repeat(4, auto); }
 @media (max-width: 900px) { .stream-side .stats { grid-template-columns: repeat(2, auto); } }
+
+/* Settings: restart banner, firewall options */
+.alert.warn { background: var(--warn-soft); color: var(--warn); }
+.alert-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.alert-row .btn { flex: none; }
+.check-cards { display: grid; gap: 8px; }
+.check-cards .radio-card.disabled { opacity: 0.55; cursor: default; }
+.settings-card .alert { margin-top: 12px; }

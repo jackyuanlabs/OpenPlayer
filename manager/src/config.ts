@@ -18,6 +18,9 @@ export const ConfigSchema = z.object({
       insecureHttp: z.boolean().default(false),
     })
     .default({ host: '0.0.0.0', port: 8443, tls: { cert: '', key: '' }, insecureHttp: false }),
+  // false: never change Windows Firewall rules (e.g. where Group Policy manages the firewall);
+  // Settings → Security then has no effect.
+  windowsFirewall: z.boolean().default(true),
   // Extra browser origins allowed to call the API (the manager's own origin is always allowed).
   allowedOrigins: z.array(z.string()).default([]),
   dataDir: z.string().default('data'),

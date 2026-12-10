@@ -6,7 +6,7 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import WebSocket from 'ws';
 import type { Role, ServerMessage } from '@openplayer/shared';
-import { buildApp, type App } from '../src/app.ts';
+import { buildApp, type App, type AppOptions } from '../src/app.ts';
 import { configFromObject } from '../src/config.ts';
 import { PROTO_LOADER_OPTIONS, renderProtoPath, type ProtoRenderState } from '../src/render/protocol.ts';
 import type { ChildHandle, LaunchRequest, ProcessLauncher } from '../src/render/supervisor.ts';
@@ -21,7 +21,14 @@ export interface TestEnv {
   close(): Promise<void>;
 }
 
-export async function startApp(overrides: Record<string, unknown> = {}): Promise<TestEnv> {
+export interface StartOptions {
+  /** Extra buildApp options (firewall, restart). */
+  app?: Partial<AppOptions>;
+  /** Runs after buildApp and before listen (e.g. to save settings that apply at start-up). */
+  beforeListen?: (service: App) => Promise<void>;
+}
+
+export async function startApp(overrides: Record<string, unknown> = {}, opts: StartOptions = {}): Promise<TestEnv> {
   const dir = mkdtempSync(path.join(tmpdir(), 'op-manager-'));
   const config = configFromObject(
     {
@@ -36,7 +43,8 @@ export async function startApp(overrides: Record<string, unknown> = {}): Promise
     dir,
   );
   const launcher = new FakeRenderLauncher();
-  const service = await buildApp(config, { dbFile: ':memory:', logger: false, launcher, tickIntervalMs: 50 });
+  const service = await buildApp(config, { dbFile: ':memory:', logger: false, launcher, tickIntervalMs: 50, ...opts.app });
+  await opts.beforeListen?.(service);
   const { httpPort } = await service.listen();
   return {
     service,

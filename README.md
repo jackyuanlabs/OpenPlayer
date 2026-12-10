@@ -106,7 +106,7 @@ npm run dev:web                                 # optional: Vite dev server with
 - Installs the Visual C++ runtime if it is missing.
 - Pre-builds the GStreamer plugin registry.
 - Registers the auto-starting `OpenPlayer` service.
-- Optionally adds Windows Firewall rules: TCP for the web interface, and UDP for the render processes (WebRTC video plus SRT/UDP sources).
+- The service adds Windows Firewall rules when it starts: TCP for the web interface, and UDP for the render processes (WebRTC video plus SRT/UDP sources). The rules cover domain, private and public networks by default; change this under **Settings → Security**.
 
 **Upgrades** keep the configuration and users.
 
@@ -114,17 +114,18 @@ npm run dev:web                                 # optional: Vite dev server with
 
 **Silent install:**
 ```
-OpenPlayer-0.1.0-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /PORT=8443 /ADMINPASSWORDFILE=<file> /TASKS="firewall"
+OpenPlayer-0.1.0-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /PORT=8443 /ADMINPASSWORDFILE=<file>
 ```
 - The password file holds the password on its first line. Setup reads it and leaves it in place, so delete it afterwards.
 - `/ADMINPASSWORD=<password>` also works. Avoid it with `/LOG`, because Setup writes its command line, password included, to the log.
-- Add `firewall\public` to `/TASKS` to open the firewall on public networks too.
 - A silent upgrade needs neither the port nor the password.
 
 ## Using it from other computers
-1. Open `https://<server-ip>:8443` in Chrome, Edge or Firefox. The installer's firewall rules must be enabled.
+1. Open `https://<server-ip>:<port>` in Chrome, Edge or Firefox. The port is the one chosen in the installer (default 8443). **Settings → Security** must allow other computers, which is the default.
 2. The built-in certificate is self-signed, so browsers warn once. To avoid the warning, install your organisation's certificate under **Settings → HTTPS certificate**.
 3. Video uses UDP ports 50000 and up, one per source; this is configurable in **Settings → Network**. On PCs with several network adapters or VPNs, restrict **Advertised addresses** to the LAN address.
+
+**Settings that apply after a restart:** the **API port** (Settings → Network) and the firewall options (Settings → Security). Other settings apply at once. Administrators can restart the service with **Restart service** on the Settings page; the page follows the service to its new port. If the new port cannot be used, the service falls back to the port in `manager.json` and the Settings page says so.
 
 ## Troubleshooting
 - **Logs:**
